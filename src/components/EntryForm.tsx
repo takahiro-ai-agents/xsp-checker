@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Mode, OptionType, VixData, Order, CheckItem } from '../types'
 import { RULES } from '../types'
 import {
-  calcDte, calcMaxLoss, calcCreditTarget, calc21DteDate,
+  calcDte, calcMaxLoss, calcCreditTarget, calcExitDeadline,
   suggestExpiry, runChecks, overallVerdict, jstToEst, estToJst,
   calcProfitTarget, calcStopLossPrice, formatDate, parseLinePrice,
   runSingleChecks, runProtectionChecks, strikeForLine, isWeeklyExpiry,
@@ -142,7 +142,7 @@ export default function EntryForm({ vixData, orders, onEntry }: Props) {
   const dte = entryDateEst && expiry ? calcDte(entryDateEst, expiry) : 0
   const maxLoss = isSingle ? creditN * 100 : calcMaxLoss(spreadWidth, creditN)
   const creditTarget = calcCreditTarget(spreadWidth)
-  const date21dte = expiry ? calc21DteDate(expiry) : ''
+  const deadline = entryDateEst && expiry ? calcExitDeadline(entryDateEst, expiry) : null
   const profitTarget = calcProfitTarget(creditN, parseFloat(actualCredit) || undefined)
   const stopLossPrice = calcStopLossPrice(creditN)
   const weekly = !!expiry && isWeeklyExpiry(expiry)
@@ -524,8 +524,11 @@ export default function EntryForm({ vixData, orders, onEntry }: Props) {
               <div className="text-xs text-gray-400">ルール: {RULES.DTE_MIN}〜{RULES.DTE_MAX}日</div>
             </div>
             <div>
-              <div className="text-xs text-gray-500">21DTE決済日</div>
-              <div className="text-lg font-bold">{date21dte ? formatDate(date21dte) : '—'}</div>
+              <div className="text-xs text-gray-500">決済期限</div>
+              <div className="text-lg font-bold">{deadline ? formatDate(deadline.date) : '—'}</div>
+              {deadline && (
+                <div className="text-xs text-gray-400">{deadline.fomc ? 'FOMC前日' : `${RULES.DTE_EXIT}DTE決済日`}</div>
+              )}
             </div>
             <div>
               <div className="text-xs text-gray-500">最大損失</div>
@@ -557,7 +560,7 @@ export default function EntryForm({ vixData, orders, onEntry }: Props) {
         )}
 
         {/* 残りDTE */}
-        {!isSingle && date21dte && (
+        {!isSingle && deadline && (
           <div className="bg-white rounded-xl border border-gray-200 p-4 text-sm">
             <div className="text-xs text-gray-500 mb-2">エントリー後の残りDTE</div>
             <div className="flex items-baseline gap-3">
@@ -566,7 +569,7 @@ export default function EntryForm({ vixData, orders, onEntry }: Props) {
                 <div className="text-3xl font-bold">{dte}日</div>
               </div>
               <div className="text-xs text-gray-500">
-                21DTE決済日まで あと{dte - 21}日
+                決済期限まで あと{calcDte(entryDateEst, deadline.date)}日
               </div>
             </div>
           </div>

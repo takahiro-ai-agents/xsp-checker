@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { formatDate } from '../logic'
-import { RULES, FOMC_DATES } from '../types'
+import { formatDate, todayEst, upcomingFomcDates } from '../logic'
+import { RULES } from '../types'
 
 export default function RulesPanel() {
   const [openRules, setOpenRules] = useState(false)
@@ -63,7 +63,7 @@ export default function RulesPanel() {
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-sm font-semibold text-gray-700 mb-3">FOMCで避ける日</h3>
         <div className="grid grid-cols-3 gap-2 mb-4">
-          {FOMC_DATES.map(d => (
+          {upcomingFomcDates(todayEst()).map(d => (
             <div key={d} className="bg-gray-50 rounded-lg px-3 py-2 text-sm text-center">
               {formatDate(d)}
             </div>

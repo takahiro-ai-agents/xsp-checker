@@ -71,11 +71,57 @@ const spread = {
 
 test('スプレッド: VIX 15〜20、20EMAの上、FOMC 25日前から休止', () => {
   const s = o => l.runChecks({ ...spread, ...o })
-  assert.deepEqual(s({}).filter(i => i.status !== 'ok'), [])
+  // 全項目OK: 3月の月満期は21DTE決済日(02-26)がFOMC(03-17)より前
+  assert.deepEqual(s({ entryDateEst: '2027-01-28', expiry: '2027-03-19' }).filter(i => i.status !== 'ok'), [])
   assert.equal(status(s({ vix: 22 }), 'vix'), 'ng')
   assert.equal(status(s({ sp500Ema: 'below' }), 'sp500_ema'), 'ng')
   assert.equal(status(s({ entryDateEst: '2027-01-02' }), 'fomc'), 'ng') // 25日前
-  assert.equal(status(s({ entryDateEst: '2027-01-01' }), 'fomc'), 'ok') // 26日前
+  assert.equal(status(s({ entryDateEst: '2027-01-01' }), 'fomc'), 'warn') // 26日前は休止外。決済期限だけ早まる
+})
+
+test('FOMC: 25日前・前日・当日は新規休止、翌日からは過去日付を判定に使わない', () => {
+  const fomc = entryDateEst =>
+    l.runChecks({ ...spread, entryDateEst }).find(i => i.key === 'fomc')
+  for (const day of ['2027-01-02', '2027-01-26', '2027-01-27']) {
+    assert.equal(fomc(day).status, 'ng', day)
+    assert.match(fomc(day).detail, /2027-01-27/)
+  }
+  assert.doesNotMatch(fomc('2027-01-28').detail, /2027-01-27/)
+  assert.equal(l.fomcWithin('2027-01-28', 25), undefined)
+  // 夏時間をまたぐ25日前・26日前
+  assert.equal(l.fomcWithin('2027-02-20', 25), '2027-03-17')
+  assert.equal(l.fomcWithin('2027-02-19', 25), undefined)
+  // シングルは当日まで見送り、翌日は対象外
+  assert.equal(status(l.runSingleChecks({ ...single, entryDateEst: '2027-01-27' }), 'fomc'), 'ng')
+  assert.equal(status(l.runSingleChecks({ ...single, entryDateEst: '2027-01-28' }), 'fomc'), 'ok')
+})
+
+test('FOMC: 表示は過ぎた日付を除き、当日は残す（米国東部時間）', () => {
+  assert.equal(l.upcomingFomcDates('2027-01-26')[0], '2027-01-27')
+  assert.equal(l.upcomingFomcDates('2027-01-27')[0], '2027-01-27')
+  assert.equal(l.upcomingFomcDates('2027-01-28')[0], '2027-03-17')
+  assert.deepEqual(l.upcomingFomcDates('2028-01-27'), [])
+  // 日本では1/28でも、東部時間が1/27の間は当日扱い
+  assert.equal(l.todayEst(new Date('2027-01-28T13:59:00+09:00')), '2027-01-27')
+  assert.equal(l.todayEst(new Date('2027-01-28T14:00:00+09:00')), '2027-01-28')
+})
+
+test('FOMC: 決済期限はFOMC前日と21DTE決済日の早い方', () => {
+  // 21DTE決済日(01-29)がFOMC(01-27)より後 → 前日の01-26
+  assert.deepEqual(l.calcExitDeadline('2026-12-21', '2027-02-19'), { date: '2027-01-26', fomc: '2027-01-27' })
+  // 画面に保存される形式（日付＋時刻）
+  assert.equal(l.calcExitDeadline('2026-12-21 10:00', '2027-02-19').date, '2027-01-26')
+  // 21DTE決済日が前日と同じ、または先に来る → 21DTE決済日
+  assert.deepEqual(l.calcExitDeadline('2026-12-21', '2027-02-16'), { date: '2027-01-26' })
+  assert.deepEqual(l.calcExitDeadline('2026-12-21', '2027-02-05'), { date: '2027-01-15' })
+  // 21DTE決済日がFOMC当日なら前日へ
+  assert.equal(l.calcExitDeadline('2026-12-21', '2027-02-17').date, '2027-01-26')
+  // 過ぎたFOMC(01-27)は使わず、次の03-17を見る
+  assert.deepEqual(l.calcExitDeadline('2027-01-28', '2027-04-16'), { date: '2027-03-16', fomc: '2027-03-17' })
+
+  const items = l.runChecks({ ...spread, expiry: '2027-02-19' })
+  assert.equal(status(items, 'fomc'), 'warn')
+  assert.match(items.find(i => i.key === 'fomc').detail, /2027-01-26まで/)
 })
 
 test('スプレッド: 週満期は建玉と板幅が必要', () => {
@@ -87,6 +133,15 @@ test('スプレッド: 週満期は建玉と板幅が必要', () => {
   assert.equal(status(s({ ...book, shortAsk: 4.5 }), 'liquidity'), 'ng')
   assert.equal(status(s({ shortOi: 100, longOi: 100 }), 'liquidity'), 'warn')
   assert.equal(status(l.runChecks(spread), 'liquidity'), undefined)
+})
+
+test('取引種別ごとの判定項目: シングルにスプレッド専用の条件を適用しない', () => {
+  const keys = items => items.map(i => i.key)
+  // 週満期でも、シングルは流動性・幅・デルタ・クレジット・最大損失を見ない
+  assert.deepEqual(keys(l.runSingleChecks({ ...single, expiry: '2027-02-12' })),
+    ['exec', 'ema', 'trigger', 'dte', 'strike', 'fomc'])
+  assert.deepEqual(keys(l.runChecks({ ...spread, expiry: '2027-02-12' })),
+    ['spread_width', 'dte', 'delta', 'vix', 'credit', 'max_loss', 'fomc', 'sp500_ema', 'liquidity'])
 })
 
 test('資産保護は両戦略の合算で判定する', () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Order } from '../types'
 import { RULES } from '../types'
-import { calcMonthlyPnl, calcConsecutiveLosses, todayYearMonth, formatDate, calcPnl, commissionOf, isSpread, toCsv } from '../logic'
+import { calcMonthlyPnl, calcConsecutiveLosses, todayYearMonth, formatDate, calcPnl, commissionOf, isSpread, toCsv, calcExitDeadline } from '../logic'
 import { saveCsv } from '../api'
 import { notify, ask } from '../dialog'
 
@@ -206,6 +206,7 @@ function OrderCard({
   const commission = commissionOf(order)
   const spread = isSpread(order)
   const pnlNet = isClosed ? (order.pnl ?? 0) - commission : null
+  const deadline = !isClosed && spread ? calcExitDeadline(order.entry_date_est, order.expiry) : null
 
   const strikeLabel = spread
     ? `プット売り ${order.short_strike}/${order.long_strike}`
@@ -237,6 +238,11 @@ function OrderCard({
           {spread ? '受取クレジット' : '支払いプレミアム'} {(order.actual_credit ?? order.credit).toFixed(2)} ・
           満期 {formatDate(order.expiry)} ・ 記録時の判定: {order.verdict}
         </div>
+        {deadline && (
+          <div className="font-semibold text-gray-700">
+            決済期限 {formatDate(deadline.date)}（{deadline.fomc ? 'FOMC前日' : `${RULES.DTE_EXIT}DTE決済日`}）
+          </div>
+        )}
         {order.support_price != null && <div>サポートライン価格 ${order.support_price.toFixed(2)}</div>}
         {order.resistance_price != null && <div>抵抗ライン価格 ${order.resistance_price.toFixed(2)}</div>}
         {isClosed && (

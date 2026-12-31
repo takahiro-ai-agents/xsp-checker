@@ -7,6 +7,30 @@ function toYmd(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+/** 米国東部時間の今日 */
+export function todayEst(now = new Date()): string {
+  return now.toLocaleString('sv-SE', { timeZone: 'America/New_York' }).slice(0, 10)
+}
+
+/** 表示するFOMC日（過ぎた日付は除く。当日は残す） */
+export function upcomingFomcDates(today: string): string[] {
+  return FOMC_DATES.filter(f => f >= today)
+}
+
+/**
+ * スプレッドの決済期限。21DTE決済日とFOMC前日の早い方。
+ * fomc は、FOMCのために21DTE決済日より早まる場合だけ返す。
+ */
+export function calcExitDeadline(entryDateEst: string, expiry: string): { date: string; fomc?: string } {
+  const date21 = calc21DteDate(expiry)
+  const fomc = FOMC_DATES.find(f => f >= entryDateEst.slice(0, 10))
+  if (!fomc) return { date: date21 }
+  const eve = new Date(fomc + 'T00:00:00')
+  eve.setDate(eve.getDate() - 1)
+  const before = toYmd(eve)
+  return before < date21 ? { date: before, fomc } : { date: date21 }
+}
+
 /** エントリー日から days 日以内にある直近のFOMC日 */
 export function fomcWithin(dateEst: string, days: number): string | undefined {
   return FOMC_DATES.find(f => {
@@ -219,13 +243,16 @@ export function runChecks(input: CheckInput): CheckItem[] {
 
   // 7. FOMC
   const fomc = fomcWithin(entryDateEst, RULES.FOMC_BLACKOUT_SPREAD)
+  const deadline = calcExitDeadline(entryDateEst, expiry)
   items.push({
     key: 'fomc',
     label: 'FOMC回避',
-    status: fomc ? 'ng' : 'ok',
+    status: fomc ? 'ng' : deadline.fomc ? 'warn' : 'ok',
     detail: fomc
       ? `FOMC（${fomc}）の${RULES.FOMC_BLACKOUT_SPREAD}日前以降は新規休止`
-      : `${RULES.FOMC_BLACKOUT_SPREAD}日以内にFOMCはありません`,
+      : deadline.fomc
+        ? `決済は${deadline.date}まで（FOMC ${deadline.fomc} の前日。21DTE決済日より早い）`
+        : `${RULES.FOMC_BLACKOUT_SPREAD}日以内にFOMCはありません`,
   })
 
   // 8. S&P500 vs 20EMA
